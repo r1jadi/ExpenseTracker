@@ -110,6 +110,31 @@ namespace ExpenseTracker.API.Migrations
                     b.ToTable("Currencies");
                 });
 
+            modelBuilder.Entity("ExpenseTracker.API.Models.Domain.Ekipi", b =>
+                {
+                    b.Property<int>("EkipiID")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("EkipiID"));
+
+                    b.Property<string>("EmriEkipit")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("ID_Gara")
+                        .HasColumnType("int");
+
+                    b.Property<int>("NumriPjesetareve")
+                        .HasColumnType("int");
+
+                    b.HasKey("EkipiID");
+
+                    b.HasIndex("ID_Gara");
+
+                    b.ToTable("Ekipet");
+                });
+
             modelBuilder.Entity("ExpenseTracker.API.Models.Domain.Expense", b =>
                 {
                     b.Property<int>("ExpenseID")
@@ -177,6 +202,26 @@ namespace ExpenseTracker.API.Migrations
                     b.HasIndex("TagID");
 
                     b.ToTable("ExpenseTags");
+                });
+
+            modelBuilder.Entity("ExpenseTracker.API.Models.Domain.Gara", b =>
+                {
+                    b.Property<int>("GaraID")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("GaraID"));
+
+                    b.Property<string>("EmriGares")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("LlojiGares")
+                        .HasColumnType("int");
+
+                    b.HasKey("GaraID");
+
+                    b.ToTable("Garat");
                 });
 
             modelBuilder.Entity("ExpenseTracker.API.Models.Domain.Goal", b =>
@@ -331,9 +376,14 @@ namespace ExpenseTracker.API.Migrations
                     b.Property<int>("TeamID")
                         .HasColumnType("int");
 
+                    b.Property<int?>("TeamID1")
+                        .HasColumnType("int");
+
                     b.HasKey("PlayerID");
 
                     b.HasIndex("TeamID");
+
+                    b.HasIndex("TeamID1");
 
                     b.ToTable("Players");
 
@@ -804,6 +854,17 @@ namespace ExpenseTracker.API.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("ExpenseTracker.API.Models.Domain.Ekipi", b =>
+                {
+                    b.HasOne("ExpenseTracker.API.Models.Domain.Gara", "Gara")
+                        .WithMany("Ekipet")
+                        .HasForeignKey("ID_Gara")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Gara");
+                });
+
             modelBuilder.Entity("ExpenseTracker.API.Models.Domain.Expense", b =>
                 {
                     b.HasOne("ExpenseTracker.API.Models.Domain.Category", "Category")
@@ -916,6 +977,10 @@ namespace ExpenseTracker.API.Migrations
                         .HasForeignKey("TeamID")
                         .OnDelete(DeleteBehavior.NoAction)
                         .IsRequired();
+
+                    b.HasOne("ExpenseTracker.API.Models.Domain.Team", null)
+                        .WithMany("Players")
+                        .HasForeignKey("TeamID1");
 
                     b.Navigation("Team");
                 });
@@ -1051,6 +1116,11 @@ namespace ExpenseTracker.API.Migrations
                     b.Navigation("ExpenseTags");
                 });
 
+            modelBuilder.Entity("ExpenseTracker.API.Models.Domain.Gara", b =>
+                {
+                    b.Navigation("Ekipet");
+                });
+
             modelBuilder.Entity("ExpenseTracker.API.Models.Domain.PaymentMethod", b =>
                 {
                     b.Navigation("Transactions");
@@ -1059,6 +1129,11 @@ namespace ExpenseTracker.API.Migrations
             modelBuilder.Entity("ExpenseTracker.API.Models.Domain.Tag", b =>
                 {
                     b.Navigation("ExpenseTags");
+                });
+
+            modelBuilder.Entity("ExpenseTracker.API.Models.Domain.Team", b =>
+                {
+                    b.Navigation("Players");
                 });
 #pragma warning restore 612, 618
         }

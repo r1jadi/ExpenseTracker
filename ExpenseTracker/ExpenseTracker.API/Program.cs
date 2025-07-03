@@ -99,6 +99,8 @@ builder.Services.AddScoped<ISubscriptionRepository, SQLSubscriptionRepository>()
 builder.Services.AddScoped<ITransactionRepository, SQLTransactionRepository>();
 builder.Services.AddScoped<IPlayerRepo, SQLPlayerRepo>();
 builder.Services.AddScoped<ITeamRepo, SQLTeamRepo>();
+builder.Services.AddScoped<IEkipiRepository, EkipiRepository>();
+builder.Services.AddScoped<IGaraRepository, GaraRepository>();
 
 
 builder.Services.AddAutoMapper(typeof(AutoMapperProfiles));

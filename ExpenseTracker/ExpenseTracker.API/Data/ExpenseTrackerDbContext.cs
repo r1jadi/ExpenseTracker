@@ -17,6 +17,9 @@ namespace ExpenseTracker.API.Data
         public DbSet<Player> Players { get; set; }
         public DbSet<Team> Teams { get; set; }
 
+        public DbSet<Ekipi> Ekipet { get; set; }
+        public DbSet<Gara> Garat { get; set; }
+
 
         public DbSet<Expense> Expenses { get; set; }
         public DbSet<Category> Categories { get; set; }
@@ -72,6 +75,12 @@ namespace ExpenseTracker.API.Data
                 .WithMany(c => c.Expenses)
                 .HasForeignKey(e => e.CategoryID)
                 .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Ekipi>()
+                .HasOne(e => e.Gara)
+                .WithMany(g => g.Ekipet)
+                .HasForeignKey(e => e.ID_Gara)
+                .OnDelete(DeleteBehavior.Cascade);
 
             modelBuilder.Entity<Expense>()
                 .HasOne(e => e.Currency)

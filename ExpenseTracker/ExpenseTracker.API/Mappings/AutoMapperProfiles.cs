@@ -103,6 +103,14 @@ namespace ExpenseTracker.API.Mappings
             CreateMap<Player, PlayerDto>().ReverseMap();
             CreateMap<AddPlayerDto, Player>().ReverseMap();
             CreateMap<UpdatePlayerDto, Player>().ReverseMap();
+
+            CreateMap<Ekipi, EkipiDto>().ReverseMap();
+            CreateMap<AddEkipiDto, Ekipi>().ReverseMap();
+            CreateMap<UpdateEkipiDto, Ekipi>().ReverseMap();
+
+            CreateMap<Gara, GaraDto>().ReverseMap();
+            CreateMap<AddGaraDto, Gara>().ReverseMap();
+            CreateMap<UpdateGaraDto, Gara>().ReverseMap();
         }
     }
 }

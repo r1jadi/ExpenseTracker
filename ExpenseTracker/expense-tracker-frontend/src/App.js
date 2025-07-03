@@ -14,6 +14,8 @@ import Users from "./components/Users";
 //test
 import TeamCRUD from "./components/TeamCRUD";
 import PlayerCRUD from "./components/PlayerCRUD";
+import EkipiCRUD from "./components/EkipiCRUD";
+import GaraCRUD from "./components/GaraCRUD";
 //.
 import SubscriptionCRUD from "./components/SubscriptionCRUD";
 import TransactionCRUD from "./components/TransactionCRUD";
@@ -36,6 +38,8 @@ import AddSettings from "./components/AddSettings";
 import AddSubscription from "./components/AddSubscription";
 import AddTag from "./components/AddTag";
 import AddTransaction from "./components/AddTransaction";
+import AddEkipi from "./components/AddEkipi";
+import AddGara from "./components/AddGara";
 import logo from "./assets/expense.png";
 
 
@@ -84,6 +88,9 @@ const App = () => {
 
             <Route path="/teams" element={<TeamCRUD />} />
             <Route path="/players" element={<PlayerCRUD />} />
+
+            <Route path="/ekipet" element={<EkipiCRUD />} />
+            <Route path="/garat" element={<GaraCRUD />} />
             
             <Route path="/subscriptions" element={<SubscriptionCRUD />} />
             <Route path="/transactions" element={<TransactionCRUD />} />
@@ -106,6 +113,8 @@ const App = () => {
             <Route path="/addsubscription" element={<AddSubscription />} />
             <Route path="/addtag" element={<AddTag />} />
             <Route path="/addtransaction" element={<AddTransaction />} />
+            <Route path="/addekipi" element={<AddEkipi />} />
+            <Route path="/addgara" element={<AddGara />} />
           </Routes>
         </main>
 
