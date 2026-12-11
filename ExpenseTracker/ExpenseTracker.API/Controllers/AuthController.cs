@@ -1,169 +1,110 @@
-﻿using ExpenseTracker.API.Models.DTO;
-using ExpenseTracker.API.Repositories;
+using ExpenseTracker.API.Auth;
+using ExpenseTracker.API.Contracts;
+using ExpenseTracker.API.Data;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
-namespace ExpenseTracker.API.Controllers
+namespace ExpenseTracker.API.Controllers;
+
+[ApiController]
+[Route("api/auth")]
+public class AuthController(
+    UserManager<IdentityUser> users,
+    SignInManager<IdentityUser> signIn,
+    TokenService tokens) : ControllerBase
 {
-    [Route("api/[controller]")]
-    [ApiController]
-    public class AuthController : ControllerBase
+    /// <summary>Creates an account. New accounts always get the "User" role; only admins can grant "Admin".</summary>
+    [HttpPost("register")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    public async Task<ActionResult<AuthResponse>> Register(RegisterRequest request)
     {
-        private readonly UserManager<IdentityUser> userManager;
-        private readonly ITokenRepository tokenRepository;
-
-        public AuthController(UserManager<IdentityUser> userManager, ITokenRepository tokenRepository)
+        if (await users.FindByEmailAsync(request.Email) is not null)
         {
-            this.userManager = userManager;
-            this.tokenRepository = tokenRepository;
+            return this.ValidationError(nameof(request.Email), "An account with this email already exists.");
         }
 
-        [HttpPost]
-        [Route("Register")]// api/Auth/Register
-        [AllowAnonymous]
-        public async Task<IActionResult> Register([FromBody] RegisterRequestDto registerRequestDto)
-        {
+        var user = new IdentityUser { UserName = request.UserName, Email = request.Email };
+        var result = await users.CreateAsync(user, request.Password);
+        if (!result.Succeeded) return this.IdentityErrors(result);
 
-            var identityUser = new IdentityUser
-            {
-                UserName = registerRequestDto.Name,
-                Email = registerRequestDto.Email
-            };
-
-            var identityResult = await userManager.CreateAsync(identityUser, registerRequestDto.Password);
-
-            if (identityResult.Succeeded)
-            {
-                // Add roles to this User
-                if (registerRequestDto.Roles != null && registerRequestDto.Roles.Any())
-                {
-                    identityResult = await userManager.AddToRolesAsync(identityUser, registerRequestDto.Roles);
-
-                    if (identityResult.Succeeded)
-                    {
-                        return Ok("User was registered! Please LogIn.");
-                    }
-                }
-            }
-            return BadRequest("Something went wrong");
-        }
-
-        [HttpPost]
-        [Route("Login")]
-        [AllowAnonymous]
-        public async Task<IActionResult> Login([FromBody] LoginRequestDto loginRequestDto )
-        {
-            var user = await userManager.FindByEmailAsync(loginRequestDto.Email);
-            
-            if(user != null)
-            {
-                var checkPasswordResult = await userManager.CheckPasswordAsync(user, loginRequestDto.Password);
-
-                if (checkPasswordResult)
-                {
-
-                    //get roles
-
-                    var roles = await userManager.GetRolesAsync(user);
-
-                    if (roles != null)
-                    {
-                        //create token
-
-                        var jwtToken = tokenRepository.CreateJWTToken(user, roles.ToList());
-
-                        var response = new LoginResponseDto
-                        {
-                            JwtToken = jwtToken
-                        };
-                        
-                        return Ok(response);
-                    }
-
-                    return Ok();
-                }
-            
-            }
-
-            return BadRequest("Username or password incorret!");
-        }
-
-        [HttpGet]
-        [Route("GetAllUsers")]
-        [Authorize(Roles = "Admin")]
-        public async Task<IActionResult> GetAllUsers()
-        {
-            var users = userManager.Users.ToList();
-            var userDtos = new List<object>();
-
-            foreach (var user in users)
-            {
-                var roles = await userManager.GetRolesAsync(user); // Fetch roles
-                userDtos.Add(new
-                {
-                    Id = user.Id,
-                    UserName = user.UserName,
-                    Email = user.Email,
-                    Roles = roles // Include roles in the response
-                });
-            }
-
-            return Ok(userDtos);
-        }
-
-
-        [HttpPut]
-        [Route("EditUser/{id}")]
-        [Authorize(Roles = "Admin")]
-        public async Task<IActionResult> EditUser(string id, [FromBody] RegisterRequestDto registerRequestDto)
-        {
-            var user = await userManager.FindByIdAsync(id);
-            if (user == null)
-            {
-                return NotFound("User not found.");
-            }
-
-            user.UserName = registerRequestDto.Name;
-            user.Email = registerRequestDto.Email;
-
-            var identityResult = await userManager.UpdateAsync(user);
-
-            if (identityResult.Succeeded)
-            {
-                // Update roles if necessary
-                if (registerRequestDto.Roles != null && registerRequestDto.Roles.Any())
-                {
-                    await userManager.AddToRolesAsync(user, registerRequestDto.Roles);
-                }
-
-                return Ok("User updated successfully.");
-            }
-
-            return BadRequest("Failed to update user.");
-        }
-
-        [HttpDelete]
-        [Route("DeleteUser/{id}")]
-        [Authorize(Roles = "Admin")]
-        public async Task<IActionResult> DeleteUser(string id)
-        {
-            var user = await userManager.FindByIdAsync(id);
-            if (user == null)
-            {
-                return NotFound("User not found.");
-            }
-
-            var identityResult = await userManager.DeleteAsync(user);
-
-            if (identityResult.Succeeded)
-            {
-                return Ok("User deleted successfully.");
-            }
-
-            return BadRequest("Failed to delete user.");
-        }
-
+        await users.AddToRoleAsync(user, Roles.User);
+        return await CreateAuthResponse(user);
     }
+
+    [HttpPost("login")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    public async Task<ActionResult<AuthResponse>> Login(LoginRequest request)
+    {
+        var user = await users.FindByEmailAsync(request.Email);
+        if (user is null) return InvalidCredentials();
+
+        var check = await signIn.CheckPasswordSignInAsync(user, request.Password, lockoutOnFailure: true);
+        if (check.IsLockedOut)
+        {
+            return Problem(statusCode: StatusCodes.Status423Locked, title: "Account locked",
+                detail: "Too many failed attempts. Try again in a few minutes.");
+        }
+        if (!check.Succeeded) return InvalidCredentials();
+
+        return await CreateAuthResponse(user);
+    }
+
+    [HttpGet("me")]
+    [Authorize]
+    public async Task<ActionResult<UserDto>> Me()
+    {
+        var user = await users.FindByIdAsync(User.GetUserId());
+        if (user is null) return Unauthorized();
+        return await ToDto(user);
+    }
+
+    /// <summary>Updates username/email and returns a fresh token that contains the new values.</summary>
+    [HttpPut("me")]
+    [Authorize]
+    public async Task<ActionResult<AuthResponse>> UpdateProfile(UpdateProfileRequest request)
+    {
+        var user = await users.FindByIdAsync(User.GetUserId());
+        if (user is null) return Unauthorized();
+
+        var existing = await users.FindByEmailAsync(request.Email);
+        if (existing is not null && existing.Id != user.Id)
+        {
+            return this.ValidationError(nameof(request.Email), "An account with this email already exists.");
+        }
+
+        user.UserName = request.UserName;
+        user.Email = request.Email;
+        var result = await users.UpdateAsync(user);
+        if (!result.Succeeded) return this.IdentityErrors(result);
+
+        return await CreateAuthResponse(user);
+    }
+
+    [HttpPost("change-password")]
+    [Authorize]
+    public async Task<IActionResult> ChangePassword(ChangePasswordRequest request)
+    {
+        var user = await users.FindByIdAsync(User.GetUserId());
+        if (user is null) return Unauthorized();
+
+        var result = await users.ChangePasswordAsync(user, request.CurrentPassword, request.NewPassword);
+        return result.Succeeded ? NoContent() : this.IdentityErrors(result);
+    }
+
+    private ObjectResult InvalidCredentials() =>
+        Problem(statusCode: StatusCodes.Status401Unauthorized, title: "Invalid email or password.");
+
+    private async Task<AuthResponse> CreateAuthResponse(IdentityUser user)
+    {
+        var dto = await ToDto(user);
+        var (token, expires) = tokens.CreateToken(user, dto.Roles);
+        return new AuthResponse(token, expires, dto);
+    }
+
+    private async Task<UserDto> ToDto(IdentityUser user) =>
+        new(user.Id, user.UserName ?? "", user.Email ?? "", [.. await users.GetRolesAsync(user)]);
 }

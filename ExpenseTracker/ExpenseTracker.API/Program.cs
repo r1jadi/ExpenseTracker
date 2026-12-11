@@ -1,368 +1,169 @@
+using System.Text.Json.Serialization;
+using System.Threading.RateLimiting;
+using ExpenseTracker.API.Auth;
 using ExpenseTracker.API.Data;
-using ExpenseTracker.API.Mappings;
-using ExpenseTracker.API.Repositories;
+using ExpenseTracker.API.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
-using System.Text;
-using Microsoft.OpenApi.Models;
-using Microsoft.Extensions.FileProviders;
+using Microsoft.OpenApi;
+using Scalar.AspNetCore;
 using Serilog;
-using ExpenseTracker.API.Middlewares;
-using ExpenseTracker.API.Models;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Configure CORS
-builder.Services.AddCors(options =>
-{
-    options.AddDefaultPolicy(builder =>
+// ---------- Logging ----------
+builder.Services.AddSerilog((services, log) => log
+    .ReadFrom.Configuration(builder.Configuration)
+    .ReadFrom.Services(services)
+    .Enrich.FromLogContext());
+
+// ---------- Database ----------
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddDbContext<AppDbContext>(options =>
+    options.UseSqlServer(builder.Configuration.GetConnectionString("Default")
+        ?? throw new InvalidOperationException("ConnectionStrings:Default is not configured.")));
+
+// ---------- Identity & JWT ----------
+builder.Services
+    .AddIdentityCore<IdentityUser>(options =>
     {
-        builder.WithOrigins("http://localhost:3000")
-               .AllowAnyHeader()
-               .AllowAnyMethod()
-               .AllowCredentials();
-    });
-});
-
-// Set up logger with Serilog
-var logger = new LoggerConfiguration()
-    .WriteTo.Console()
-    .WriteTo.File("Logs/ExpenseTracker_log.txt", rollingInterval: RollingInterval.Minute)
-    .MinimumLevel.Warning()
-    .CreateLogger();
-
-builder.Logging.ClearProviders();
-builder.Logging.AddSerilog(logger);
-
-// Add services to the container
-builder.Services.AddControllers()
-    .AddJsonOptions(options =>
-    {
-        options.JsonSerializerOptions.ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.Preserve;
-    });
-
-builder.Services.AddHttpContextAccessor();
-
-// Configure Swagger/OpenAPI
-builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen(options =>
-{
-    options.SwaggerDoc("v1", new OpenApiInfo { Title = "Expense Tracker API", Version = "v1" });
-    options.AddSecurityDefinition(JwtBearerDefaults.AuthenticationScheme, new OpenApiSecurityScheme
-    {
-        Name = "Authorization",
-        In = ParameterLocation.Header,
-        Type = SecuritySchemeType.ApiKey,
-        Scheme = JwtBearerDefaults.AuthenticationScheme
-    });
-    options.AddSecurityRequirement(new OpenApiSecurityRequirement
-    {
-        {
-            new OpenApiSecurityScheme
-            {
-                Reference = new OpenApiReference
-                {
-                    Type = ReferenceType.SecurityScheme,
-                    Id = JwtBearerDefaults.AuthenticationScheme
-                },
-                Scheme = "Oauth2",
-                Name = JwtBearerDefaults.AuthenticationScheme,
-                In = ParameterLocation.Header
-            },
-            new List<string>()
-        }
-    });
-});
-
-// Database Context - Consolidate Identity and Application DB
-builder.Services.AddDbContext<ExpenseTrackerDbContext>(options =>
-    options.UseSqlServer(builder.Configuration.GetConnectionString("ExpenseTrackerConnectionString"))
-);
-
-// Add repositories
-builder.Services.AddScoped<ITokenRepository, TokenRepository>();
-builder.Services.AddScoped<ICategoryRepository, SQLCategoryRepository>();
-builder.Services.AddScoped<ICurrencyRepository, SQLCurrencyRepository>();
-builder.Services.AddScoped<ITagRepository, SQLTagRepository>();
-builder.Services.AddScoped<IBudgetRepository, SQLBudgetRepository>();
-builder.Services.AddScoped<IGoalRepository, SQLGoalRepository>();
-builder.Services.AddScoped<IIncomeRepository, SQLIncomeRepository>();
-builder.Services.AddScoped<INotificationRepository, SQLNotificationRepository>();
-builder.Services.AddScoped<IPaymentMethodRepository, SQLPaymentMethodRepository>();
-builder.Services.AddScoped<IRecurringExpenseRepository, SQLRecurringExpenseRepository>();
-builder.Services.AddScoped<IExpenseRepository, SQLExpenseRepository>();
-builder.Services.AddScoped<ISettingsRepository, SQLSettingsRepository>();
-builder.Services.AddScoped<ISubscriptionRepository, SQLSubscriptionRepository>();
-builder.Services.AddScoped<ITransactionRepository, SQLTransactionRepository>();
-builder.Services.AddScoped<IPlayerRepo, SQLPlayerRepo>();
-builder.Services.AddScoped<ITeamRepo, SQLTeamRepo>();
-builder.Services.AddScoped<IEkipiRepository, EkipiRepository>();
-builder.Services.AddScoped<IGaraRepository, GaraRepository>();
-
-
-builder.Services.AddAutoMapper(typeof(AutoMapperProfiles));
-
-builder.Services.AddIdentityCore<IdentityUser>() // Use IdentityUser directly
+        // Length beats complexity rules (NIST SP 800-63B): require 8+ characters, no forced symbols.
+        options.Password.RequiredLength = 8;
+        options.Password.RequireDigit = false;
+        options.Password.RequireLowercase = false;
+        options.Password.RequireUppercase = false;
+        options.Password.RequireNonAlphanumeric = false;
+        options.User.RequireUniqueEmail = true;
+        options.Lockout.MaxFailedAccessAttempts = 5;
+        options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(5);
+    })
     .AddRoles<IdentityRole>()
-    .AddEntityFrameworkStores<ExpenseTrackerDbContext>() // Use the same DbContext for both Identity and app data
-    .AddDefaultTokenProviders();
+    .AddEntityFrameworkStores<AppDbContext>()
+    .AddSignInManager();
 
+builder.Services.AddOptions<JwtOptions>()
+    .Bind(builder.Configuration.GetSection(JwtOptions.Section))
+    .Validate(o => o.Key.Length >= 32, "Jwt:Key must be at least 32 characters. See README → Configuration.")
+    .ValidateOnStart();
+builder.Services.AddScoped<TokenService>();
 
-// Configure Identity options (password policies)
-builder.Services.Configure<IdentityOptions>(options =>
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+    .Configure<IOptions<JwtOptions>>((options, jwt) =>
+    {
+        options.MapInboundClaims = false; // keep "sub", "role", "name" as-is
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidIssuer = jwt.Value.Issuer,
+            ValidAudience = jwt.Value.Audience,
+            IssuerSigningKey = jwt.Value.SigningKey(),
+            NameClaimType = AppClaims.Name,
+            RoleClaimType = AppClaims.Role,
+            ClockSkew = TimeSpan.FromSeconds(30),
+        };
+    });
+
+// Every endpoint requires a signed-in user unless it explicitly says [AllowAnonymous].
+builder.Services.AddAuthorizationBuilder()
+    .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+
+// ---------- API ----------
+builder.Services.AddControllers()
+    .AddJsonOptions(o => o.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()))
+    .ConfigureApiBehaviorOptions(o => o.InvalidModelStateResponseFactory = context =>
+    {
+        // Report validation errors with the same camelCase names the JSON uses ("amount", not "Amount").
+        var errors = context.ModelState
+            .Where(e => e.Value is { Errors.Count: > 0 })
+            .GroupBy(e => e.Key.Length > 0 ? char.ToLowerInvariant(e.Key[0]) + e.Key[1..] : e.Key)
+            .ToDictionary(g => g.Key, g => g.SelectMany(e => e.Value!.Errors.Select(x =>
+                string.IsNullOrEmpty(x.ErrorMessage) ? "Invalid value." : x.ErrorMessage)).ToArray());
+        var problem = new Microsoft.AspNetCore.Mvc.ValidationProblemDetails(errors) { Status = StatusCodes.Status400BadRequest };
+        return new Microsoft.AspNetCore.Mvc.BadRequestObjectResult(problem);
+    });
+builder.Services.AddRouting(o => o.LowercaseUrls = true);
+builder.Services.AddProblemDetails();
+
+var authPermitLimit = builder.Configuration.GetValue("RateLimiting:AuthRequestsPerMinute", 10);
+builder.Services.AddRateLimiter(options =>
 {
-    options.Password.RequireDigit = false;
-    options.Password.RequireLowercase = false;
-    options.Password.RequireNonAlphanumeric = false;
-    options.Password.RequireUppercase = false;
-    options.Password.RequiredLength = 6;
-    options.Password.RequiredUniqueChars = 1;
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    // Slows down password guessing on login/register: N attempts per minute per IP.
+    options.AddPolicy("auth", http => RateLimitPartition.GetFixedWindowLimiter(
+        http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = authPermitLimit, Window = TimeSpan.FromMinutes(1) }));
 });
 
-// JWT Authentication setup
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
-    options.TokenValidationParameters = new TokenValidationParameters
+builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
+    .WithOrigins(builder.Configuration.GetSection("Cors:Origins").Get<string[]>() ?? [])
+    .AllowAnyHeader()
+    .AllowAnyMethod()));
+
+builder.Services.AddOpenApi(options => options.AddDocumentTransformer((document, _, _) =>
+{
+    document.Info = new OpenApiInfo { Title = "Expense Tracker API", Version = "v1" };
+    document.Components ??= new OpenApiComponents();
+    document.Components.SecuritySchemes ??= new Dictionary<string, IOpenApiSecurityScheme>();
+    document.Components.SecuritySchemes["Bearer"] = new OpenApiSecurityScheme
     {
-        ValidateIssuer = true,
-        ValidateAudience = true,
-        ValidateLifetime = true,
-        ValidateIssuerSigningKey = true,
-        ValidIssuer = builder.Configuration["Jwt:Issuer"],
-        ValidAudience = builder.Configuration["Jwt:Audience"],
-        IssuerSigningKey = new SymmetricSecurityKey(
-            Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"]))
-    });
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        BearerFormat = "JWT",
+        Description = "Paste the token from POST /api/auth/login",
+    };
+    document.Security = [new OpenApiSecurityRequirement { [new OpenApiSecuritySchemeReference("Bearer", document)] = [] }];
+    return Task.CompletedTask;
+}));
+
+builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>();
+
+// ---------- App services ----------
+builder.Services.AddScoped<BudgetAlertService>();
+builder.Services.AddScoped<RecurringProcessor>();
+if (builder.Configuration.GetValue("Jobs:Enabled", true))
+{
+    builder.Services.AddHostedService<RecurringBackgroundService>();
+}
 
 var app = builder.Build();
 
-// Configure the HTTP request pipeline.
-if (app.Environment.IsDevelopment())
+// ---------- Startup tasks ----------
+if (app.Configuration.GetValue("Database:MigrateOnStartup", app.Environment.IsDevelopment()))
 {
-    app.UseSwagger();
-    app.UseSwaggerUI();
+    await using var scope = app.Services.CreateAsyncScope();
+    await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync();
+    await SeedData.EnsureAdminAsync(scope.ServiceProvider, app.Configuration, app.Logger);
 }
 
-app.UseMiddleware<ExceptionHandlerMiddleware>();
+// ---------- HTTP pipeline ----------
+app.UseExceptionHandler();
+app.UseStatusCodePages();
+app.UseSerilogRequestLogging();
 
-app.UseHttpsRedirection();
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi().AllowAnonymous();
+    app.MapScalarApiReference("/docs").AllowAnonymous();
+}
+else
+{
+    app.UseHsts();
+    app.UseHttpsRedirection();
+}
 
+app.UseCors();
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
-app.UseCors(); // Make sure to allow CORS globally
-
-// Serve static files (e.g., images)
-app.UseStaticFiles(new StaticFileOptions
-{
-    FileProvider = new PhysicalFileProvider(Path.Combine(Directory.GetCurrentDirectory(), "Images")),
-    RequestPath = "/Images"
-});
-
 app.MapControllers();
+app.MapHealthChecks("/health").AllowAnonymous();
 
 app.Run();
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-/*using ExpenseTracker.API.Data;
-using ExpenseTracker.API.Mappings;
-using ExpenseTracker.API.Repositories;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.Identity;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
-using Microsoft.IdentityModel.Tokens;
-using System.Text;
-using Microsoft.OpenApi.Models;
-using Microsoft.Extensions.FileProviders;
-using Serilog;
-using ExpenseTracker.API.Middlewares;
-using ExpenseTracker.API.Models;
-
-var builder = WebApplication.CreateBuilder(args);
-
-//builder.Services.AddCors(options =>
-//{
-//    options.AddPolicy("AllowReactApp", policy =>
-//    {
-//        policy.WithOrigins("http://localhost:3000") 
-//              .AllowAnyHeader()
-//              .AllowAnyMethod();
-//    });
-//}); //front
-
-builder.Services.AddCors(options =>
-{
-    options.AddDefaultPolicy(builder =>
-    {
-        builder.WithOrigins("http://localhost:3000")
-               .AllowAnyHeader()
-               .AllowAnyMethod()
-               .AllowCredentials();
-    });
-});
-
-
-
-// Add services to the container.
-
-var logger = new LoggerConfiguration()
-    .WriteTo.Console()
-    .WriteTo.File("Logs/ExpenseTracker_log.txt", rollingInterval: RollingInterval.Minute)
-    .MinimumLevel.Warning()
-    .CreateLogger();
-
-builder.Logging.ClearProviders();
-builder.Logging.AddSerilog(logger);
-
-builder.Services.AddControllers()
-    .AddJsonOptions(options =>
-    {
-        options.JsonSerializerOptions.ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.Preserve;
-    });
-
-//builder.Services.AddControllers().AddNewtonsoftJson(options =>
-//{
-//    options.SerializerSettings.ReferenceLoopHandling = Newtonsoft.Json.ReferenceLoopHandling.Ignore;
-//}); //front
-
-builder.Services.AddHttpContextAccessor();
-
-
-
-// Learn more about configuring Swagger/OpenAPI at https://aka.ms/aspnetcore/swashbuckle
-builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen(options =>
-{
-    options.SwaggerDoc("v1", new OpenApiInfo { Title = "Expense Tracker API", Version = "v1" });
-    options.AddSecurityDefinition(JwtBearerDefaults.AuthenticationScheme, new OpenApiSecurityScheme
-    {
-        Name = "Authorization",
-        In = ParameterLocation.Header,
-        Type = SecuritySchemeType.ApiKey,
-        Scheme = JwtBearerDefaults.AuthenticationScheme
-    });
-    options.AddSecurityRequirement(new OpenApiSecurityRequirement
-    {
-        {
-            new OpenApiSecurityScheme
-            {
-                Reference = new OpenApiReference
-                {
-                    Type = ReferenceType.SecurityScheme,
-                    Id = JwtBearerDefaults.AuthenticationScheme
-                },
-                Scheme = "Oauth2",
-                Name = JwtBearerDefaults.AuthenticationScheme,
-                In = ParameterLocation.Header
-            },
-            new List<String>()
-        }
-    });
-});
-
-builder.Services.AddDbContext<ExpenseTrackerDbContext>(options =>
-options.UseSqlServer(builder.Configuration.GetConnectionString("ExpenseTrackerConnectionString")));
-
-//builder.Services.AddDbContext<ExpenseTrackerAuthDbContext>(options =>
-//options.UseSqlServer(builder.Configuration.GetConnectionString("ExpenseTrackerAuthConnectionString")));
-
-//builder.Services.AddScoped<IRegionRepository, SQLRegionRepository>();
-//builder.Services.AddScoped<IWalkRepository, SQLWalkRepository>();
-builder.Services.AddScoped<ITokenRepository, TokenRepository>();
-//builder.Services.AddScoped<IImageRepository, LocalImageRepository>();
-builder.Services.AddScoped<ICategoryRepository, SQLCategoryRepository>();
-builder.Services.AddScoped<ICurrencyRepository, SQLCurrencyRepository>();
-builder.Services.AddScoped<ITagRepository, SQLTagRepository>();
-builder.Services.AddScoped<IBudgetRepository, SQLBudgetRepository>();
-builder.Services.AddScoped<IGoalRepository, SQLGoalRepository>();
-builder.Services.AddScoped<IIncomeRepository, SQLIncomeRepository>();
-builder.Services.AddScoped<INotificationRepository, SQLNotificationRepository>();
-builder.Services.AddScoped<IPaymentMethodRepository, SQLPaymentMethodRepository>();
-builder.Services.AddScoped<IRecurringExpenseRepository, SQLRecurringExpenseRepository>();
-builder.Services.AddScoped<IAuditLogRepository, SQLAuditLogRepository>();
-builder.Services.AddScoped<IExpenseRepository, SQLExpenseRepository>();
-builder.Services.AddScoped<ISettingsRepository, SQLSettingsRepository>();
-builder.Services.AddScoped<ISubscriptionRepository, SQLSubscriptionRepository>();
-builder.Services.AddScoped<ITransactionRepository, SQLTransactionRepository>();
-
-builder.Services.AddAutoMapper(typeof(AutoMapperProfiles));
-
-builder.Services.AddIdentityCore<IdentityUser>()
-    .AddRoles<IdentityRole>()
-    .AddTokenProvider<DataProtectorTokenProvider<IdentityUser>>("ExpenseTracker")
-    .AddEntityFrameworkStores<ExpenseTrackerAuthDbContext>()
-    .AddDefaultTokenProviders();
-
-builder.Services.Configure<IdentityOptions>(options =>
-{
-    options.Password.RequireDigit = false;
-    options.Password.RequireLowercase = false;
-    options.Password.RequireNonAlphanumeric = false;
-    options.Password.RequireUppercase = false;
-    options.Password.RequiredLength = 6;
-    options.Password.RequiredUniqueChars = 1;
-});
-
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options => 
-    options.TokenValidationParameters = new TokenValidationParameters
-    {
-        ValidateIssuer = true,
-        ValidateAudience = true,
-        ValidateLifetime = true,
-        ValidateIssuerSigningKey = true,
-        ValidIssuer = builder.Configuration["Jwt:Issuer"],
-        ValidAudience = builder.Configuration["Jwt:Audience"],
-        IssuerSigningKey = new SymmetricSecurityKey(
-            Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"]))
-    });
-
-
-
-var app = builder.Build();
-
-// Configure the HTTP request pipeline.
-if (app.Environment.IsDevelopment())
-{
-    app.UseSwagger();
-    app.UseSwaggerUI();
-}
-
-app.UseMiddleware<ExceptionHandlerMiddleware>();
-
-app.UseHttpsRedirection();
-
-
-app.UseAuthentication();
-app.UseAuthorization();
-
-//app.UseCors("AllowReactApp"); //front
-app.UseCors();
-
-
-app.UseStaticFiles(new StaticFileOptions
-{
-    FileProvider = new PhysicalFileProvider(Path.Combine(Directory.GetCurrentDirectory(), "Images")),
-    RequestPath = "/Images"
-    //https://localhost:1234/Images
-});
-
-app.MapControllers();
-
-app.Run();*/
+/// <summary>Exposed so the integration tests can start the app with WebApplicationFactory.</summary>
+public partial class Program;
