@@ -25,8 +25,8 @@ jobs:
       run:
         working-directory: ExpenseTracker
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           global-json-file: ExpenseTracker/global.json
       - run: dotnet restore
@@ -42,8 +42,8 @@ jobs:
       run:
         working-directory: ExpenseTracker/expense-tracker-frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
