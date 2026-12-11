@@ -21,7 +21,7 @@ public class CategoriesController(AppDbContext db) : ControllerBase
     [Authorize(Roles = Roles.Admin)]
     public async Task<ActionResult<CategoryDto>> Create(CategoryInput input)
     {
-        if (await db.Categories.AnyAsync(c => c.Name == input.Name.Trim())) return this.ValidationError("name", "A category with this name already exists.");
+        if (await db.Categories.AnyAsync(c => c.Name.ToLower() == input.Name.Trim().ToLower())) return this.ValidationError("name", "A category with this name already exists.");
 
         var category = new Category { Name = input.Name.Trim(), Description = input.Description, Color = input.Color.ToLowerInvariant() };
         db.Categories.Add(category);
@@ -35,7 +35,7 @@ public class CategoriesController(AppDbContext db) : ControllerBase
     {
         var category = await db.Categories.FindAsync(id);
         if (category is null) return NotFound();
-        if (await db.Categories.AnyAsync(c => c.Id != id && c.Name == input.Name.Trim())) return this.ValidationError("name", "A category with this name already exists.");
+        if (await db.Categories.AnyAsync(c => c.Id != id && c.Name.ToLower() == input.Name.Trim().ToLower())) return this.ValidationError("name", "A category with this name already exists.");
 
         category.Name = input.Name.Trim();
         category.Description = input.Description;

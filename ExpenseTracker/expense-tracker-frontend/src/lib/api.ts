@@ -1,4 +1,7 @@
+import { toast } from 'sonner'
+
 const BASE_URL = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '') + '/api'
+const SLOW_TOAST = 'server-waking-up'
 
 let authToken: string | null = null
 let onUnauthorized: (() => void) | null = null
@@ -36,6 +39,12 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (authToken) headers.Authorization = `Bearer ${authToken}`
 
+  // Free hosting plans put the API to sleep when idle; the first request can take up to a minute.
+  const slowNotice = setTimeout(
+    () => toast.loading('Waking up the server… this can take up to a minute.', { id: SLOW_TOAST }),
+    4000,
+  )
+
   let response: Response
   try {
     response = await fetch(BASE_URL + path, {
@@ -45,6 +54,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     })
   } catch {
     throw new ApiError(0, "Can't reach the server. Is the API running?")
+  } finally {
+    clearTimeout(slowNotice)
+    toast.dismiss(SLOW_TOAST)
   }
 
   if (response.status === 401 && authToken && !path.startsWith('/auth/login')) {

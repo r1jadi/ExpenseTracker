@@ -65,24 +65,8 @@ public class AdminController(UserManager<IdentityUser> users, AppDbContext db) :
         var user = await users.FindByIdAsync(id);
         if (user is null) return NotFound();
 
-        // Remove the user's data explicitly first. Some links (expense tags, payment methods) can't use
-        // database cascades on SQL Server, so doing it in a transaction keeps things predictable.
-        await using var tx = await db.Database.BeginTransactionAsync();
-        await db.Expenses.Where(x => x.UserId == id).ExecuteDeleteAsync();
-        await db.Incomes.Where(x => x.UserId == id).ExecuteDeleteAsync();
-        await db.Budgets.Where(x => x.UserId == id).ExecuteDeleteAsync();
-        await db.Goals.Where(x => x.UserId == id).ExecuteDeleteAsync();
-        await db.Subscriptions.Where(x => x.UserId == id).ExecuteDeleteAsync();
-        await db.RecurringExpenses.Where(x => x.UserId == id).ExecuteDeleteAsync();
-        await db.PaymentMethods.Where(x => x.UserId == id).ExecuteDeleteAsync();
-        await db.Tags.Where(x => x.UserId == id).ExecuteDeleteAsync();
-        await db.Notifications.Where(x => x.UserId == id).ExecuteDeleteAsync();
-        await db.UserSettings.Where(x => x.UserId == id).ExecuteDeleteAsync();
-
+        // All of the user's data is removed by database cascades (see AppDbContext.OwnedBy).
         var result = await users.DeleteAsync(user);
-        if (!result.Succeeded) return this.IdentityErrors(result);
-
-        await tx.CommitAsync();
-        return NoContent();
+        return result.Succeeded ? NoContent() : this.IdentityErrors(result);
     }
 }

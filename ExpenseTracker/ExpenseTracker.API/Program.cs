@@ -5,6 +5,7 @@ using ExpenseTracker.API.Data;
 using ExpenseTracker.API.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -24,8 +25,21 @@ builder.Services.AddSerilog((services, log) => log
 // ---------- Database ----------
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseSqlServer(builder.Configuration.GetConnectionString("Default")
-        ?? throw new InvalidOperationException("ConnectionStrings:Default is not configured.")));
+    options
+        .UseNpgsql(
+            builder.Configuration.GetConnectionString("Default")
+                ?? throw new InvalidOperationException("ConnectionStrings:Default is not configured. See README → Configuration."),
+            npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", AppDbContext.Schema))
+        .UseSnakeCaseNamingConvention()); // expense_tags instead of "ExpenseTags": easier to query in Supabase's SQL editor
+
+// Render (and most hosts) terminate HTTPS at a proxy. Trust its X-Forwarded-* headers so the app
+// sees the real scheme (no redirect loops) and the real client IP (for rate limiting).
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Clear();
+});
 
 // ---------- Identity & JWT ----------
 builder.Services
@@ -140,6 +154,7 @@ if (app.Configuration.GetValue("Database:MigrateOnStartup", app.Environment.IsDe
 }
 
 // ---------- HTTP pipeline ----------
+app.UseForwardedHeaders();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseSerilogRequestLogging();
@@ -152,7 +167,8 @@ if (app.Environment.IsDevelopment())
 else
 {
     app.UseHsts();
-    app.UseHttpsRedirection();
+    // No UseHttpsRedirection: the hosting proxy (Render) already redirects HTTP to HTTPS, and its
+    // health checks reach the container over plain HTTP.
 }
 
 app.UseCors();

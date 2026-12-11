@@ -35,7 +35,10 @@ public class ExpensesController(AppDbContext db, BudgetAlertService budgetAlerts
         if (int.TryParse(q["tagId"], out var tagId)) query = query.Where(e => e.Tags.Any(t => t.Id == tagId));
         if (q["search"].ToString() is { Length: > 0 } search)
         {
-            query = query.Where(e => (e.Description != null && e.Description.Contains(search)) || e.Category.Name.Contains(search));
+            // Case-insensitive "contains". Escape LIKE wildcards so "50%" searches for a literal percent sign.
+            var pattern = "%" + search.Replace(@"\", @"\\").Replace("%", @"\%").Replace("_", @"\_") + "%";
+            query = query.Where(e => (e.Description != null && EF.Functions.ILike(e.Description, pattern, @"\"))
+                                     || EF.Functions.ILike(e.Category.Name, pattern, @"\"));
         }
         return query;
     }

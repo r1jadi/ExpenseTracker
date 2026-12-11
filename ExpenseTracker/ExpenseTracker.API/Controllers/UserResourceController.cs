@@ -41,8 +41,6 @@ public abstract class UserResourceController<TEntity, TInput, TDto>(AppDbContext
 
     protected virtual Task AfterSaveAsync(TEntity entity) => Task.CompletedTask;
 
-    protected virtual Task BeforeDeleteAsync(TEntity entity) => Task.CompletedTask;
-
     [HttpGet]
     public virtual async Task<ActionResult<List<TDto>>> GetAll() =>
         await Sort(Filter(Owned())).AsNoTracking().Select(ToDto).ToListAsync();
@@ -87,7 +85,6 @@ public abstract class UserResourceController<TEntity, TInput, TDto>(AppDbContext
         var entity = await FindForUpdateAsync(id);
         if (entity is null) return NotFound();
 
-        await BeforeDeleteAsync(entity);
         Db.Remove(entity);
         await Db.SaveChangesAsync();
         return NoContent();

@@ -22,9 +22,4 @@ public class PaymentMethodsController(AppDbContext db)
         entity.Details = string.IsNullOrWhiteSpace(input.Details) ? null : input.Details.Trim();
         return Task.FromResult<(string, string)?>(null);
     }
-
-    // Expenses paid with this method are kept; they just lose the link.
-    protected override Task BeforeDeleteAsync(PaymentMethod entity) =>
-        Db.Expenses.Where(e => e.PaymentMethodId == entity.Id)
-            .ExecuteUpdateAsync(s => s.SetProperty(e => e.PaymentMethodId, (int?)null));
 }

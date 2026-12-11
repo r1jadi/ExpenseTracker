@@ -10,8 +10,8 @@ using Microsoft.Extensions.DependencyInjection;
 namespace ExpenseTracker.API.Tests;
 
 /// <summary>
-/// Starts the real API against a throwaway SQL Server database that is recreated for each test run.
-/// Override the server with the TEST_SQL_CONNECTION environment variable (CI does this).
+/// Starts the real API against a throwaway Postgres database that is recreated for each test run.
+/// Start it with `docker compose up -d`; override with the TEST_SQL_CONNECTION environment variable (CI does this).
 /// </summary>
 public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
@@ -20,7 +20,7 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 
     private static readonly string ConnectionString =
         Environment.GetEnvironmentVariable("TEST_SQL_CONNECTION")
-        ?? "Server=localhost;Database=ExpenseTracker_Tests;Trusted_Connection=True;TrustServerCertificate=True;";
+        ?? "Host=localhost;Port=5433;Database=expense_tracker_tests;Username=postgres;Password=postgres";
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -37,7 +37,7 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     public async Task InitializeAsync()
     {
         // Start from an empty database every run.
-        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(ConnectionString).Options;
+        var options = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(ConnectionString).Options;
         await using var db = new AppDbContext(options);
         await db.Database.EnsureDeletedAsync();
         _ = Server; // boots the app, which applies migrations and seeds the admin

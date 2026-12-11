@@ -7,20 +7,20 @@ on:
 
 jobs:
   api:
-    name: API (build + integration tests)
+    name: API (build, integration tests, Docker image)
     runs-on: ubuntu-latest
     services:
-      sql:
-        image: mcr.microsoft.com/mssql/server:2022-latest
+      postgres:
+        image: postgres:17-alpine
         env:
-          ACCEPT_EULA: 'Y'
-          MSSQL_SA_PASSWORD: 'Ci-Only-Passw0rd!'
-        ports: ['1433:1433']
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
         options: >-
-          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Ci-Only-Passw0rd!' -Q 'SELECT 1'"
-          --health-interval 10s --health-timeout 5s --health-retries 10
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 3s --health-retries 10
     env:
-      TEST_SQL_CONNECTION: 'Server=localhost,1433;Database=ExpenseTracker_Tests;User Id=sa;Password=Ci-Only-Passw0rd!;TrustServerCertificate=True;'
+      TEST_SQL_CONNECTION: 'Host=localhost;Port=5432;Database=expense_tracker_tests;Username=postgres;Password=postgres'
     defaults:
       run:
         working-directory: ExpenseTracker
@@ -32,6 +32,8 @@ jobs:
       - run: dotnet restore
       - run: dotnet build --no-restore -warnaserror
       - run: dotnet test --no-build
+      - name: Check the production Docker image builds
+        run: docker build -t expense-tracker-api ExpenseTracker.API
 
   web:
     name: Frontend (typecheck, lint, test, build)

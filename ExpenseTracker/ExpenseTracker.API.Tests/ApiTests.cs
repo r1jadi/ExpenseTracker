@@ -99,6 +99,20 @@ public class ExpenseTests(ApiFactory api)
     }
 
     [Fact]
+    public async Task Search_is_case_insensitive_and_treats_wildcards_literally()
+    {
+        var client = await api.CreateUserClientAsync();
+        await client.PostAsJsonAsync("/api/expenses", new { amount = 4, date = "2026-03-01", description = "Coffee 50% off", categoryId = 1, currencyId = 1 });
+        await client.PostAsJsonAsync("/api/expenses", new { amount = 9, date = "2026-03-02", description = "Coffee 500 beans", categoryId = 1, currencyId = 1 });
+
+        var coffee = await (await client.GetAsync("/api/expenses?search=COFFEE")).Read<List<ExpenseDto>>();
+        Assert.Equal(2, coffee.Count);
+
+        var percent = await (await client.GetAsync("/api/expenses?search=" + Uri.EscapeDataString("50%"))).Read<List<ExpenseDto>>();
+        Assert.Equal("Coffee 50% off", Assert.Single(percent).Description);
+    }
+
+    [Fact]
     public async Task Cannot_use_another_users_tag_or_payment_method()
     {
         var alice = await api.CreateUserClientAsync();

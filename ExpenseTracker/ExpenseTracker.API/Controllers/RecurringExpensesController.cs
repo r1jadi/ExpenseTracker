@@ -33,9 +33,4 @@ public class RecurringExpensesController(AppDbContext db)
         entity.IsActive = input.IsActive;
         return null;
     }
-
-    // Expenses already created from this template are kept; they just lose the link.
-    protected override Task BeforeDeleteAsync(RecurringExpense entity) =>
-        Db.Expenses.Where(e => e.RecurringExpenseId == entity.Id)
-            .ExecuteUpdateAsync(s => s.SetProperty(e => e.RecurringExpenseId, (int?)null));
 }

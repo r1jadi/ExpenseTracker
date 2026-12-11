@@ -15,15 +15,10 @@ public class TagsController(AppDbContext db) : UserResourceController<Tag, TagIn
     protected override async Task<(string Field, string Message)?> ApplyAsync(Tag entity, TagInput input)
     {
         var name = input.Name.Trim();
-        if (await Owned().AnyAsync(t => t.Id != entity.Id && t.Name == name)) return ("name", "You already have a tag with this name.");
+        var lower = name.ToLower();
+        if (await Owned().AnyAsync(t => t.Id != entity.Id && t.Name.ToLower() == lower)) return ("name", "You already have a tag with this name.");
 
         entity.Name = name;
         return null;
     }
-
-    // Untag expenses first: SQL Server can't cascade this link from both sides.
-    protected override Task BeforeDeleteAsync(Tag entity) =>
-        Db.Set<Dictionary<string, object>>("ExpenseTags")
-            .Where(j => EF.Property<int>(j, "TagId") == entity.Id)
-            .ExecuteDeleteAsync();
 }

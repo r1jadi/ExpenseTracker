@@ -8,6 +8,8 @@ namespace ExpenseTracker.API.Data;
 public class AppDbContext(DbContextOptions<AppDbContext> options, TimeProvider? clock = null)
     : IdentityDbContext<IdentityUser>(options)
 {
+    public const string Schema = "app";
+
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public DbSet<Category> Categories => Set<Category>();
@@ -38,6 +40,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TimeProvider? 
     protected override void OnModelCreating(ModelBuilder b)
     {
         base.OnModelCreating(b);
+
+        // Keep every table out of "public": Supabase exposes "public" through its auto-generated REST API,
+        // and this app's data must only be reachable through our own API.
+        b.HasDefaultSchema(Schema);
 
         b.Entity<Category>(e =>
         {
@@ -79,12 +85,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TimeProvider? 
             e.HasIndex(x => new { x.UserId, x.Date });
             e.HasOne(x => x.Category).WithMany().OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.Currency).WithMany().OnDelete(DeleteBehavior.Restrict);
-            // SQL Server refuses a second cascade path from AspNetUsers, so these are cleared in code instead.
-            e.HasOne(x => x.PaymentMethod).WithMany().OnDelete(DeleteBehavior.ClientSetNull);
-            e.HasOne(x => x.RecurringExpense).WithMany().OnDelete(DeleteBehavior.ClientSetNull);
+            // Deleting a payment method or recurring template keeps the expenses; they just lose the link.
+            e.HasOne(x => x.PaymentMethod).WithMany().OnDelete(DeleteBehavior.SetNull);
+            e.HasOne(x => x.RecurringExpense).WithMany().OnDelete(DeleteBehavior.SetNull);
             e.HasMany(x => x.Tags).WithMany(t => t.Expenses).UsingEntity(
                 "ExpenseTags",
-                r => r.HasOne(typeof(Tag)).WithMany().HasForeignKey("TagId").OnDelete(DeleteBehavior.ClientCascade),
+                r => r.HasOne(typeof(Tag)).WithMany().HasForeignKey("TagId").OnDelete(DeleteBehavior.Cascade),
                 l => l.HasOne(typeof(Expense)).WithMany().HasForeignKey("ExpenseId").OnDelete(DeleteBehavior.Cascade));
         });
 
